@@ -610,6 +610,31 @@ impl SessionHandler {
                 .detach();
             }
 
+            Pdu::GetPaneProcessInfo(GetPaneProcessInfo { pane_id }) => {
+                spawn_into_main_thread(async move {
+                    catch(
+                        move || {
+                            let mux = Mux::get();
+                            let pane = mux
+                                .get_pane(pane_id)
+                                .ok_or_else(|| anyhow!("no such pane {}", pane_id))?;
+
+                            let foreground_process_name =
+                                pane.get_foreground_process_name(CachePolicy::AllowStale);
+                            let tty_name = pane.tty_name();
+
+                            Ok(Pdu::GetPaneProcessInfoResponse(GetPaneProcessInfoResponse {
+                                pane_id,
+                                foreground_process_name,
+                                tty_name,
+                            }))
+                        },
+                        send_response,
+                    )
+                })
+                .detach();
+            }
+
             Pdu::ActivatePaneDirection(ActivatePaneDirection { pane_id, direction }) => {
                 spawn_into_main_thread(async move {
                     catch(
@@ -997,6 +1022,7 @@ impl SessionHandler {
             | Pdu::UnitResponse { .. }
             | Pdu::LivenessResponse { .. }
             | Pdu::GetPaneDirectionResponse { .. }
+            | Pdu::GetPaneProcessInfoResponse { .. }
             | Pdu::SearchScrollbackResponse { .. }
             | Pdu::GetLinesResponse { .. }
             | Pdu::GetCodecVersionResponse { .. }

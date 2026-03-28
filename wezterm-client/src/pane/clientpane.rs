@@ -639,6 +639,22 @@ impl Pane for ClientPane {
     fn get_config(&self) -> Option<Arc<dyn TerminalConfiguration>> {
         self.config.lock().clone()
     }
+
+    fn get_foreground_process_name(&self, _policy: CachePolicy) -> Option<String> {
+        promise::spawn::block_on(self.client.client.get_pane_process_info(GetPaneProcessInfo {
+            pane_id: self.remote_pane_id,
+        }))
+        .ok()
+        .and_then(|resp| resp.foreground_process_name)
+    }
+
+    fn tty_name(&self) -> Option<String> {
+        promise::spawn::block_on(self.client.client.get_pane_process_info(GetPaneProcessInfo {
+            pane_id: self.remote_pane_id,
+        }))
+        .ok()
+        .and_then(|resp| resp.tty_name)
+    }
 }
 
 struct PaneWriter {
