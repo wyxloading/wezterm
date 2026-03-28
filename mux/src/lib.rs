@@ -81,7 +81,16 @@ pub enum MuxNotification {
         tab_id: TabId,
         window_id: WindowId,
     },
-    PaneFocused(PaneId),
+    PaneFocused {
+        window_id: WindowId,
+        tab_id: TabId,
+        pane_id: PaneId,
+    },
+    TabFocused {
+        window_id: WindowId,
+        tab_id: TabId,
+        pane_id: PaneId,
+    },
     TabResized(TabId),
     TabTitleChanged {
         tab_id: TabId,

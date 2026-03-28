@@ -342,7 +342,13 @@ impl TmuxDomainState {
                     match mux.get_tab(local_tab.tab_id) {
                         Some(tab) => {
                             tab.set_active_pane(&local_pane);
-                            mux.notify(MuxNotification::PaneFocused(local_pane.pane_id()));
+                            if let Some(window_id) = mux.window_containing_tab(local_tab.tab_id) {
+                                mux.notify(MuxNotification::PaneFocused {
+                                    window_id,
+                                    tab_id: local_tab.tab_id,
+                                    pane_id: local_pane.pane_id(),
+                                });
+                            }
                         }
                         None => {}
                     }
@@ -567,7 +573,7 @@ impl TmuxDomainState {
                 }
 
                 match n {
-                    MuxNotification::PaneFocused(pane_id) => {
+                    MuxNotification::PaneFocused { pane_id, .. } => {
                         let tmux_pane_id = match tmux_domain
                             .inner
                             .remote_panes

@@ -504,6 +504,7 @@ pdu! {
     AdjustPaneSize: 62,
     GetPaneProcessInfo: 63,
     GetPaneProcessInfoResponse: 64,
+    TabFocused: 65,
 }
 
 impl Pdu {
@@ -596,7 +597,8 @@ impl Pdu {
             | Pdu::SetPalette(SetPalette { pane_id, .. })
             | Pdu::NotifyAlert(NotifyAlert { pane_id, .. })
             | Pdu::SetClipboard(SetClipboard { pane_id, .. })
-            | Pdu::PaneFocused(PaneFocused { pane_id })
+            | Pdu::PaneFocused(PaneFocused { pane_id, .. })
+            | Pdu::TabFocused(TabFocused { pane_id, .. })
             | Pdu::PaneRemoved(PaneRemoved { pane_id }) => Some(*pane_id),
             _ => None,
         }
@@ -823,6 +825,15 @@ pub struct WindowTitleChanged {
 
 #[derive(Deserialize, Serialize, PartialEq, Debug)]
 pub struct PaneFocused {
+    pub window_id: WindowId,
+    pub tab_id: TabId,
+    pub pane_id: PaneId,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Debug)]
+pub struct TabFocused {
+    pub window_id: WindowId,
+    pub tab_id: TabId,
     pub pane_id: PaneId,
 }
 

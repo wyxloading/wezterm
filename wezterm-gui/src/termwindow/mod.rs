@@ -1297,9 +1297,14 @@ impl TermWindow {
                 MuxNotification::SaveToDownloads { .. } => {
                     // Handled by frontend
                 }
-                MuxNotification::PaneFocused(_) => {
-                    // Also handled by clientpane
+                MuxNotification::PaneFocused { window_id, tab_id, pane_id } => {
+                    let _ = (window_id, tab_id);
+                    self.emit_window_event("pane-focus-changed", Some(pane_id));
                     self.update_title_post_status();
+                }
+                MuxNotification::TabFocused { window_id, tab_id, pane_id } => {
+                    let _ = (window_id, tab_id);
+                    self.emit_window_event("tab-focus-changed", Some(pane_id));
                 }
                 MuxNotification::TabResized(_) => {
                     // Also handled by wezterm-client
@@ -1464,7 +1469,8 @@ impl TermWindow {
                     | Alert::SetUserVar { .. }
                     | Alert::Bell,
             }
-            | MuxNotification::PaneFocused(pane_id)
+            | MuxNotification::PaneFocused { pane_id, .. }
+            | MuxNotification::TabFocused { pane_id, .. }
             | MuxNotification::PaneRemoved(pane_id)
             | MuxNotification::PaneOutput(pane_id) => {
                 // Ideally we'd check to see if pane_id is part of this window,

@@ -166,8 +166,14 @@ where
                     stream.flush().await.context("flushing PDU to client")?;
                 }
             }
-            Ok(Item::Notif(MuxNotification::PaneFocused(pane_id))) => {
-                Pdu::PaneFocused(codec::PaneFocused { pane_id })
+            Ok(Item::Notif(MuxNotification::PaneFocused { window_id, tab_id, pane_id })) => {
+                Pdu::PaneFocused(codec::PaneFocused { window_id, tab_id, pane_id })
+                    .encode_async(&mut stream, 0)
+                    .await?;
+                stream.flush().await.context("flushing PDU to client")?;
+            }
+            Ok(Item::Notif(MuxNotification::TabFocused { window_id, tab_id, pane_id })) => {
+                Pdu::TabFocused(codec::TabFocused { window_id, tab_id, pane_id })
                     .encode_async(&mut stream, 0)
                     .await?;
                 stream.flush().await.context("flushing PDU to client")?;

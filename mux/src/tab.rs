@@ -1779,11 +1779,23 @@ impl TabInner {
             (Some(prior), Some(current)) if prior.pane_id() != current.pane_id() => {
                 prior.focus_changed(false);
                 current.focus_changed(true);
-                mux.notify(MuxNotification::PaneFocused(current.pane_id()));
+                if let Some(window_id) = mux.window_containing_tab(self.id) {
+                    mux.notify(MuxNotification::PaneFocused {
+                        window_id,
+                        tab_id: self.id,
+                        pane_id: current.pane_id(),
+                    });
+                }
             }
             (None, Some(current)) => {
                 current.focus_changed(true);
-                mux.notify(MuxNotification::PaneFocused(current.pane_id()));
+                if let Some(window_id) = mux.window_containing_tab(self.id) {
+                    mux.notify(MuxNotification::PaneFocused {
+                        window_id,
+                        tab_id: self.id,
+                        pane_id: current.pane_id(),
+                    });
+                }
             }
             (Some(prior), None) => {
                 prior.focus_changed(false);
