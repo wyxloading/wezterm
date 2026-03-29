@@ -12,6 +12,7 @@ use config::keyassignment::KeyAssignment;
 use config::Dimension;
 use frecency::Frecency;
 use luahelper::{from_lua_value_dynamic, impl_lua_conversion_dynamic};
+use mux::pane::CachePolicy;
 use mux_lua::MuxPane;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -20,9 +21,11 @@ use std::cell::{Ref, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::process::Command;
 use termwiz::nerdfonts::NERD_FONTS;
 use wezterm_dynamic::{FromDynamic, ToDynamic};
 use wezterm_term::{KeyCode, KeyModifiers, MouseEvent};
+use wezterm_toast_notification::ToastNotification;
 use window::color::LinearRgba;
 use window::Modifiers;
 
@@ -620,7 +623,40 @@ impl Modal for CommandPalette {
                 self.updated_input();
             }
             (KeyCode::Enter, KeyModifiers::NONE) => {
-                // Enter the selected character to the current pane
+                // Check if input starts with "!" to run as background command
+                let selection = self.selection.borrow();
+                if selection.starts_with("!") {
+                    let cmd_str = selection[1..].trim();
+                    if !cmd_str.is_empty() {
+                        // Get current pane's working directory
+                        let cwd = term_window
+                            .get_active_pane_or_overlay()
+                            .and_then(|pane| pane.get_current_working_dir(CachePolicy::FetchImmediate))
+                            .and_then(|url| url.to_file_path().ok());
+
+                        // Run command via shell (supports pipes, redirects, etc.)
+                        let mut cmd = Command::new("sh");
+                        cmd.args(["-c", cmd_str]);
+                        if let Some(dir) = cwd {
+                            cmd.current_dir(dir);
+                        }
+
+                        // Spawn in background, show toast on failure
+                        if let Err(err) = cmd.spawn() {
+                            ToastNotification {
+                                title: "Command failed".to_string(),
+                                message: format!("Failed to run '{}': {}", cmd_str, err),
+                                url: None,
+                                timeout: Some(std::time::Duration::from_secs(5)),
+                            }.show();
+                        }
+                    }
+                    term_window.cancel_modal();
+                    return Ok(true);
+                }
+                drop(selection);
+
+                // Existing command selection logic
                 let selected_idx = *self.selected_row.borrow();
                 let alias_idx = match self.matches.borrow().as_ref() {
                     None => return Ok(true),
