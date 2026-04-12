@@ -549,8 +549,32 @@ impl Pane for ClientPane {
         false
     }
 
-    fn get_current_working_dir(&self, _policy: CachePolicy) -> Option<Url> {
-        self.renderable.lock().inner.borrow().working_dir.clone()
+    fn get_current_working_dir(&self, policy: CachePolicy) -> Option<Url> {
+        let cwd = self.renderable.lock().inner.borrow().working_dir.clone();
+
+        // If cache is empty and policy is FetchImmediate, request from mux server
+        if cwd.is_none() && policy == CachePolicy::FetchImmediate {
+            let resp = promise::spawn::block_on(
+                self.client
+                    .client
+                    .get_pane_process_info(GetPaneProcessInfo {
+                        pane_id: self.remote_pane_id,
+                    }),
+            )
+            .ok()
+            .and_then(|resp| resp.working_dir);
+
+            if let Some(dir_str) = resp {
+                // Parse URL and cache it
+                if let Ok(url) = Url::parse(&dir_str) {
+                    // Update cache for future use
+                    self.renderable.lock().inner.borrow_mut().working_dir = Some(url.clone());
+                    return Some(url);
+                }
+            }
+        }
+
+        cwd
     }
 
     fn focus_changed(&self, focused: bool) {

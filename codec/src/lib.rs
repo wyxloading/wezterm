@@ -905,6 +905,7 @@ pub struct GetPaneProcessInfoResponse {
     pub foreground_process_name: Option<String>,
     pub tty_name: Option<String>,
     pub foreground_pid: Option<u32>,
+    pub working_dir: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Debug)]

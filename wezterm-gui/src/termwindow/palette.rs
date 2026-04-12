@@ -636,18 +636,27 @@ impl Modal for CommandPalette {
                     if !cmd_str.is_empty() {
                         // Get current pane and its info
                         let pane = term_window.get_active_pane_or_overlay();
-                        let cwd = pane
-                            .as_ref()
-                            .and_then(|p| p.get_current_working_dir(CachePolicy::FetchImmediate))
-                            .and_then(|url| url.to_file_path().ok());
+
+                        let cwd_url = pane.as_ref().and_then(|p| {
+                            p.get_current_working_dir(CachePolicy::FetchImmediate)
+                        });
+
+                        // Extract path from URL - handle file://host/path format
+                        // The URL might be file://home/home/wyx/... where host is "home"
+                        // In this case, the path "/home/wyx/..." is actually correct
+                        let cwd = cwd_url.and_then(|url| {
+                            let path = url.path();
+                            // Try to_file_path first, then fallback to path directly
+                            url.to_file_path().ok().or_else(|| {
+                                std::path::PathBuf::from(path).canonicalize().ok()
+                            })
+                        });
 
                         // Get foreground process PID to inherit environment variables
                         let fg_pid = pane.as_ref().and_then(|p| {
-                            let info = p.get_foreground_process_info(CachePolicy::FetchImmediate);
-                            log::info!("get_foreground_process_info returned: {:?}", info.as_ref().map(|i| i.pid));
-                            info.map(|info| info.pid)
+                            p.get_foreground_process_info(CachePolicy::FetchImmediate)
+                                .map(|info| info.pid)
                         });
-                        log::info!("fg_pid: {:?}", fg_pid);
 
                         // Helper to read environment from /proc/PID/environ (Linux only)
                         #[cfg(target_os = "linux")]
@@ -810,16 +819,8 @@ impl Modal for CommandPalette {
                         match cmd.spawn() {
                             Ok(child) => {
                                 let pid = child.id();
-                                log::info!("Successfully spawned command '{}' with PID {}", cmd_str, pid);
-                                ToastNotification {
-                                    title: "Command started".to_string(),
-                                    message: format!(
-                                        "Running '{}' (PID {}) in '{}'\nLog: {}",
-                                        cmd_str, pid, cwd_display, log_path_str
-                                    ),
-                                    url: None,
-                                    timeout: Some(std::time::Duration::from_secs(3)),
-                                }.show();
+                                log::info!("Successfully spawned command '{}' with PID {} in '{}' (log: {})", cmd_str, pid, cwd_display, log_path_str);
+                                // No toast notification on success - command runs silently in background
                             }
                             Err(err) => {
                                 log::error!("Failed to spawn command '{}': {}", cmd_str, err);

@@ -629,12 +629,16 @@ impl SessionHandler {
                             let foreground_pid = pane
                                 .get_foreground_process_info(CachePolicy::AllowStale)
                                 .map(|info| info.pid);
+                            let working_dir = pane
+                                .get_current_working_dir(CachePolicy::AllowStale)
+                                .map(|url| url.to_string());
 
                             Ok(Pdu::GetPaneProcessInfoResponse(GetPaneProcessInfoResponse {
                                 pane_id,
                                 foreground_process_name,
                                 tty_name,
                                 foreground_pid,
+                                working_dir,
                             }))
                         },
                         send_response,
