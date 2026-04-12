@@ -384,6 +384,13 @@ impl Pane for ClientPane {
         let cols = size.cols as usize;
         let rows = size.rows as usize;
 
+        log::debug!(
+            "ClientPane.resize: pane_id={}, remote_pane_id={}, size={:?}",
+            self.local_pane_id,
+            self.remote_pane_id,
+            size
+        );
+
         if inner.dimensions.cols != cols
             || inner.dimensions.viewport_rows != rows
             || inner.dimensions.pixel_width != size.pixel_width
@@ -401,14 +408,15 @@ impl Pane for ClientPane {
             let remote_pane_id = self.remote_pane_id;
             let remote_tab_id = self.remote_tab_id;
             promise::spawn::spawn(async move {
-                client
+                let result = client
                     .client
                     .resize(Resize {
                         containing_tab_id: remote_tab_id,
                         pane_id: remote_pane_id,
                         size,
                     })
-                    .await
+                    .await;
+                log::debug!("ClientPane.resize: RPC result={:?}", result);
             })
             .detach();
             inner.update_last_send();

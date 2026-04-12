@@ -575,9 +575,37 @@ impl ClientDomain {
 
                 tab.set_title(tab_title);
 
+                // First, add the tab to the window if needed.
+                // This emits TabAddedToWindow notification so TermWindow can resize
+                // the tab to match the window dimensions.
+                // We do this BEFORE sync_with_pane_tree to avoid the sync's resize
+                // overriding TermWindow's resize.
+                if let Some(local_window_id) = inner.remote_to_local_window(remote_window_id) {
+                    // Check if tab is already in window
+                    let tab_already_in_window = mux
+                        .get_window(local_window_id)
+                        .and_then(|w| w.idx_by_id(tab.tab_id()))
+                        .is_some();
+
+                    if !tab_already_in_window {
+                        log::debug!(
+                            "domain: {} adding new tab {} to existing local window {}",
+                            inner.local_domain_id,
+                            tab.tab_id(),
+                            local_window_id
+                        );
+                        // Use add_tab_to_window to properly emit TabAddedToWindow notification
+                        // so that TermWindow can resize the tab to match the window size
+                        mux.add_tab_to_window(&tab, local_window_id)?;
+                    }
+                }
+
+                // Now sync the pane tree structure WITHOUT auto-resize.
+                // The tab has already been resized by TermWindow (or will be resized
+                // when the window receives a configure event).
                 log::debug!("domain: {} tree: {:#?}", inner.local_domain_id, tabroot);
                 let mut workspace = None;
-                tab.sync_with_pane_tree(root_size, tabroot, |entry| {
+                tab.sync_with_pane_tree_no_resize(root_size, tabroot, |entry| {
                     workspace.replace(entry.workspace.clone());
                     remote_panes_to_forget.remove(&entry.pane_id);
                     if let Some(pane_id) = inner.remote_to_local_pane_id(entry.pane_id) {
@@ -617,22 +645,23 @@ impl ClientDomain {
                         pane
                     }
                 });
+                // workspace was set in the closure above
 
+                // Handle window placement: either use existing local window mapping,
+                // or use primary_window_id, or create a new window.
                 if let Some(local_window_id) = inner.remote_to_local_window(remote_window_id) {
-                    let mut window = mux
-                        .get_window_mut(local_window_id)
-                        .expect("no such window!?");
+                    // Tab already added to window above, nothing more to do
                     log::debug!(
-                        "domain: {} adding tab to existing local window {}",
+                        "domain: {} tab {} already in local window {}",
                         inner.local_domain_id,
+                        tab.tab_id(),
                         local_window_id
                     );
-                    if window.idx_by_id(tab.tab_id()).is_none() {
-                        window.push(&tab);
-                    }
                     continue;
                 }
 
+                // No existing local window mapping for this remote window.
+                // Try to use primary_window_id or create a new window.
                 if let Some(local_window_id) = primary_window_id {
                     // Verify that the workspace is consistent between the local and remote
                     // windows
@@ -648,10 +677,8 @@ impl ClientDomain {
                             remote_window_id,
                             local_window_id
                         );
-                        inner.record_remote_to_local_window_mapping(
-                            remote_window_id,
-                            local_window_id,
-                        );
+                        inner
+                            .record_remote_to_local_window_mapping(remote_window_id, local_window_id);
                         mux.add_tab_to_window(&tab, local_window_id)?;
                         primary_window_id.take();
                         continue;

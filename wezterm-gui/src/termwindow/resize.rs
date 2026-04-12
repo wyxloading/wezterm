@@ -288,15 +288,34 @@ impl super::TermWindow {
             (size, *dimensions, ri_calc)
         };
 
-        log::trace!("apply_dimensions computed size {:?}, dims {:?}", size, dims);
+        log::info!("apply_dimensions computed size {:?}, dims {:?}", size, dims);
 
         self.terminal_size = size;
 
         let mux = Mux::get();
         if let Some(window) = mux.get_window(self.mux_window_id) {
-            for tab in window.iter() {
+            let tabs: Vec<_> = window.iter().collect();
+            log::info!(
+                "apply_dimensions: resizing {} tabs to size {:?}",
+                tabs.len(),
+                size
+            );
+            for tab in tabs {
+                let tab_id = tab.tab_id();
+                let old_size = tab.get_size();
+                log::info!(
+                    "apply_dimensions: tab {} old_size {:?} -> new_size {:?}",
+                    tab_id,
+                    old_size,
+                    size
+                );
                 tab.resize(size);
             }
+        } else {
+            log::info!(
+                "apply_dimensions: no window found for mux_window_id {:?}",
+                self.mux_window_id
+            );
         };
         self.resize_overlays();
         self.invalidate_fancy_tab_bar();

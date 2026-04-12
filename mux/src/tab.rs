@@ -548,7 +548,18 @@ impl Tab {
     where
         F: FnMut(PaneEntry) -> Arc<dyn Pane>,
     {
-        self.inner.lock().sync_with_pane_tree(size, root, make_pane)
+        self.inner.lock().sync_with_pane_tree(size, root, make_pane, true)
+    }
+
+    /// Sync the pane tree structure with the remote pane tree.
+    /// If `auto_resize` is false, the tab size will be set but no resize
+    /// will be performed on the panes. This is useful when the tab will
+    /// be resized by TermWindow after being added to a window.
+    pub fn sync_with_pane_tree_no_resize<F>(&self, size: TerminalSize, root: PaneNode, make_pane: F)
+    where
+        F: FnMut(PaneEntry) -> Arc<dyn Pane>,
+    {
+        self.inner.lock().sync_with_pane_tree(size, root, make_pane, false)
     }
 
     pub fn codec_pane_tree(&self) -> PaneNode {
@@ -767,14 +778,17 @@ impl TabInner {
         }
     }
 
-    fn sync_with_pane_tree<F>(&mut self, size: TerminalSize, root: PaneNode, mut make_pane: F)
-    where
+    fn sync_with_pane_tree<F>(
+        &mut self,
+        size: TerminalSize,
+        root: PaneNode,
+        mut make_pane: F,
+        auto_resize: bool,
+    ) where
         F: FnMut(PaneEntry) -> Arc<dyn Pane>,
     {
         let mut active = None;
         let mut zoomed = None;
-
-        log::debug!("sync_with_pane_tree with size {:?}", size);
 
         let t = build_from_pane_tree(root.into_tree(), &mut active, &mut zoomed, &mut make_pane);
         let mut cursor = t.cursor();
@@ -807,7 +821,9 @@ impl TabInner {
         self.zoomed = zoomed;
         self.size = size;
 
-        self.resize(size);
+        if auto_resize {
+            self.resize(size);
+        }
 
         log::debug!(
             "sync tab: {:#?} zoomed: {} {:#?}",

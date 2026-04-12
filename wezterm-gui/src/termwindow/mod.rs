@@ -595,11 +595,34 @@ impl TermWindow {
                 Default::default()
             }
         };
-        let physical_rows = size.rows as usize;
-        let physical_cols = size.cols as usize;
 
         let render_metrics = RenderMetrics::new(&fontconfig)?;
         log::trace!("using render_metrics {:#?}", render_metrics);
+
+        // If the remote tab has default/invalid size (80x24 with zero pixels),
+        // it was likely created by a previous client that had incorrect dimensions.
+        // Use config's initial_size instead, and let the window configure event
+        // properly resize the tab later.
+        let size = if size.rows <= 24 && size.cols <= 80
+            && (size.pixel_width == 0 || size.pixel_height == 0 || size.dpi == 0)
+        {
+            log::debug!(
+                "Remote tab has small/default size {:?}, using config initial_size instead",
+                size
+            );
+            config.initial_size(
+                dpi as u32,
+                Some((
+                    render_metrics.cell_size.width as usize,
+                    render_metrics.cell_size.height as usize,
+                )),
+            )
+        } else {
+            size
+        };
+
+        let physical_rows = size.rows as usize;
+        let physical_cols = size.cols as usize;
 
         // Initially we have only a single tab, so take that into account
         // for the tab bar state.
@@ -1255,17 +1278,46 @@ impl TermWindow {
                     tab_id,
                 } => {
                     let mux = Mux::get();
-                    let mut size = self.terminal_size;
                     if let Some(tab) = mux.get_tab(tab_id) {
                         // If we attached to a remote domain and loaded in
-                        // a tab async, we need to fixup its size, either
-                        // by resizing it or resizes ourselves.
-                        // The strategy here is to adjust both by taking
-                        // the maximal size in both horizontal and vertical
-                        // dimensions and applying that. In practice that
-                        // means that a new local client will resize larger
-                        // to adjust to the size of an existing client.
+                        // a tab async, we need to fixup its size.
+                        //
+                        // When the window is managed by a tiling window manager
+                        // (like i3, sway, etc.), calling set_window_size may not
+                        // actually change the window size. In such cases, we should
+                        // resize the remote tab to fit the current window dimensions
+                        // rather than trying to resize the window.
+                        //
+                        // First, try to resize the window to accommodate the larger
+                        // of the local and remote tab sizes. This works in floating
+                        // window environments.
                         let tab_size = tab.get_size();
+
+                        // Check if terminal_size has been properly initialized.
+                        // If pixel_width/pixel_height is 0, the window hasn't received
+                        // a proper configure event yet, and we should skip resizing
+                        // the tab to prevent using incorrect dimensions.
+                        // The tab will be properly resized when apply_dimensions
+                        // is called after the window receives its configure event.
+                        if self.terminal_size.pixel_width == 0
+                            || self.terminal_size.pixel_height == 0
+                            || self.terminal_size.dpi == 0
+                        {
+                            log::info!(
+                                "TabAddedToWindow: terminal_size not yet initialized {:?}, skipping tab resize. Waiting for window configure event.",
+                                self.terminal_size
+                            );
+                            return Ok(());
+                        }
+
+                        log::info!(
+                            "TabAddedToWindow: tab_size={:?}, terminal_size={:?}, dimensions={:?}, window_state={:?}",
+                            tab_size,
+                            self.terminal_size,
+                            self.dimensions,
+                            self.window_state
+                        );
+                        let mut size = self.terminal_size;
                         size.rows = size.rows.max(tab_size.rows);
                         size.cols = size.cols.max(tab_size.cols);
 
@@ -1274,9 +1326,29 @@ impl TermWindow {
                             || size.pixel_width != self.terminal_size.pixel_width
                             || size.pixel_height != self.terminal_size.pixel_height
                         {
+                            // Try to resize the window first
                             self.set_window_size(size, window)?;
+
+                            // After attempting window resize, always resize the tab
+                            // to match our current terminal size. This ensures the tab
+                            // fits correctly even if the window manager ignored the
+                            // window resize request (common in tiling WMs like i3).
+                            // We use self.terminal_size here because it reflects the
+                            // actual terminal dimensions based on the window's current
+                            // pixel size, which may differ from the requested size if
+                            // the WM rejected the resize.
+                            log::info!(
+                                "TabAddedToWindow: after set_window_size, terminal_size={:?}, dimensions={:?}",
+                                self.terminal_size,
+                                self.dimensions
+                            );
+                            tab.resize(self.terminal_size);
                         } else if tab_size.dpi == 0 {
-                            log::debug!("fixup dpi in newly added tab");
+                            log::info!("fixup dpi in newly added tab");
+                            tab.resize(self.terminal_size);
+                        } else {
+                            // Sizes match, but we still need to ensure tab uses our size
+                            log::info!("TabAddedToWindow: sizes match, resizing tab to terminal_size={:?}", self.terminal_size);
                             tab.resize(self.terminal_size);
                         }
                     }
