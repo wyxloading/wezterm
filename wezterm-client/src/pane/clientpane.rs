@@ -647,6 +647,18 @@ impl Pane for ClientPane {
         .and_then(|resp| resp.foreground_process_name)
     }
 
+    fn get_foreground_process_info(
+        &self,
+        _policy: CachePolicy,
+    ) -> Option<procinfo::LocalProcessInfo> {
+        promise::spawn::block_on(self.client.client.get_pane_process_info(GetPaneProcessInfo {
+            pane_id: self.remote_pane_id,
+        }))
+        .ok()
+        .and_then(|resp| resp.foreground_pid)
+        .and_then(|pid| procinfo::LocalProcessInfo::with_root_pid(pid))
+    }
+
     fn tty_name(&self) -> Option<String> {
         promise::spawn::block_on(self.client.client.get_pane_process_info(GetPaneProcessInfo {
             pane_id: self.remote_pane_id,

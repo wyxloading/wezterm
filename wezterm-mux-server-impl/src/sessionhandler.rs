@@ -626,11 +626,15 @@ impl SessionHandler {
                             let foreground_process_name =
                                 pane.get_foreground_process_name(CachePolicy::AllowStale);
                             let tty_name = pane.tty_name();
+                            let foreground_pid = pane
+                                .get_foreground_process_info(CachePolicy::AllowStale)
+                                .map(|info| info.pid);
 
                             Ok(Pdu::GetPaneProcessInfoResponse(GetPaneProcessInfoResponse {
                                 pane_id,
                                 foreground_process_name,
                                 tty_name,
+                                foreground_pid,
                             }))
                         },
                         send_response,

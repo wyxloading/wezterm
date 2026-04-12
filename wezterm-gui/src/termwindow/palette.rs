@@ -626,29 +626,210 @@ impl Modal for CommandPalette {
                 // Check if input starts with "!" to run as background command
                 let selection = self.selection.borrow();
                 if selection.starts_with("!") {
-                    let cmd_str = selection[1..].trim();
+                    // Check if it's "!!" for running in a new pane
+                    let (run_in_pane, cmd_str) = if selection.starts_with("!!") {
+                        (true, selection[2..].trim())
+                    } else {
+                        (false, selection[1..].trim())
+                    };
+
                     if !cmd_str.is_empty() {
-                        // Get current pane's working directory
-                        let cwd = term_window
-                            .get_active_pane_or_overlay()
-                            .and_then(|pane| pane.get_current_working_dir(CachePolicy::FetchImmediate))
+                        // Get current pane and its info
+                        let pane = term_window.get_active_pane_or_overlay();
+                        let cwd = pane
+                            .as_ref()
+                            .and_then(|p| p.get_current_working_dir(CachePolicy::FetchImmediate))
                             .and_then(|url| url.to_file_path().ok());
 
-                        // Run command via shell (supports pipes, redirects, etc.)
-                        let mut cmd = Command::new("sh");
-                        cmd.args(["-c", cmd_str]);
-                        if let Some(dir) = cwd {
-                            cmd.current_dir(dir);
+                        // Get foreground process PID to inherit environment variables
+                        let fg_pid = pane.as_ref().and_then(|p| {
+                            let info = p.get_foreground_process_info(CachePolicy::FetchImmediate);
+                            log::info!("get_foreground_process_info returned: {:?}", info.as_ref().map(|i| i.pid));
+                            info.map(|info| info.pid)
+                        });
+                        log::info!("fg_pid: {:?}", fg_pid);
+
+                        // Helper to read environment from /proc/PID/environ (Linux only)
+                        #[cfg(target_os = "linux")]
+                        fn read_proc_env(pid: u32) -> std::collections::HashMap<String, String> {
+                            let path = format!("/proc/{}/environ", pid);
+                            log::info!("Reading environ from: {}", path);
+                            match std::fs::read(&path) {
+                                Ok(data) => {
+                                    let env: std::collections::HashMap<String, String> = data
+                                        .split(|b| *b == 0)
+                                        .filter_map(|kv| {
+                                            let s = std::str::from_utf8(kv).ok()?;
+                                            let (key, val) = s.split_once('=')?;
+                                            Some((key.to_string(), val.to_string()))
+                                        })
+                                        .collect();
+                                    log::info!("Read {} env vars from PID {}", env.len(), pid);
+                                    // Log PATH and SHELL for debugging
+                                    if let Some(path) = env.get("PATH") {
+                                        log::info!("Inherited PATH: {}", path);
+                                    }
+                                    if let Some(shell) = env.get("SHELL") {
+                                        log::info!("Inherited SHELL: {}", shell);
+                                    }
+                                    env
+                                }
+                                Err(e) => {
+                                    log::error!("Failed to read {}: {}", path, e);
+                                    HashMap::new()
+                                }
+                            }
                         }
 
-                        // Spawn in background, show toast on failure
-                        if let Err(err) = cmd.spawn() {
-                            ToastNotification {
-                                title: "Command failed".to_string(),
-                                message: format!("Failed to run '{}': {}", cmd_str, err),
-                                url: None,
-                                timeout: Some(std::time::Duration::from_secs(5)),
-                            }.show();
+                        #[cfg(not(target_os = "linux"))]
+                        fn read_proc_env(_pid: u32) -> std::collections::HashMap<String, String> {
+                            HashMap::new()
+                        }
+
+                        if run_in_pane {
+                            // Run in a new pane - shows real-time output, inherits environment
+                            use config::keyassignment::{SpawnCommand, SpawnTabDomain, KeyAssignment};
+
+                            // Get environment from pane's foreground process
+                            let env_vars = fg_pid.map(read_proc_env).unwrap_or_default();
+                            log::info!("Inheriting {} env vars from PID {:?}", env_vars.len(), fg_pid);
+
+                            let spawn_cmd = SpawnCommand {
+                                args: Some(vec!["sh".to_string(), "-c".to_string(), cmd_str.to_string()]),
+                                cwd: cwd.clone(),
+                                set_environment_variables: env_vars,
+                                domain: SpawnTabDomain::CurrentPaneDomain,
+                                label: Some(cmd_str.to_string()),
+                                position: None,
+                            };
+
+                            // Split vertically to create new pane and run command
+                            let assignment = KeyAssignment::SplitVertical(spawn_cmd);
+                            term_window.cancel_modal();
+                            if let Some(pane) = pane {
+                                if let Err(err) = term_window.perform_key_assignment(&pane, &assignment) {
+                                    log::error!("Error splitting pane for command '{}': {}", cmd_str, err);
+                                    ToastNotification {
+                                        title: "Command failed".to_string(),
+                                        message: format!("Failed to create pane for '{}': {}", cmd_str, err),
+                                        url: None,
+                                        timeout: Some(std::time::Duration::from_secs(5)),
+                                    }.show();
+                                }
+                            }
+                            return Ok(true);
+                        }
+
+                        // Background execution - log to file
+                        let log_dir = config::DATA_DIR.join("command-logs");
+                        if let Err(err) = std::fs::create_dir_all(&log_dir) {
+                            log::error!("Failed to create command log directory: {}", err);
+                        }
+                        let timestamp = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let log_file = log_dir.join(format!("cmd-{}.log", timestamp));
+
+                        // Inherit environment variables from pane's foreground process FIRST
+                        // to get proper SHELL, PATH, etc.
+                        let fg_env_vars = fg_pid.map(read_proc_env).unwrap_or_default();
+                        if let Some(pid) = fg_pid {
+                            log::info!(
+                                "Read {} env vars from PID {} for background command",
+                                fg_env_vars.len(),
+                                pid
+                            );
+                        }
+
+                        // Get user's shell from multiple sources:
+                        // 1. From foreground process env (if available)
+                        // 2. From current process env
+                        // 3. From /etc/passwd (user's login shell)
+                        // 4. Fallback to /bin/sh
+                        let shell = fg_env_vars
+                            .get("SHELL")
+                            .cloned()
+                            .or_else(|| std::env::var("SHELL").ok())
+                            .or_else(|| {
+                                // Get shell from /etc/passwd using getpwuid
+                                unsafe {
+                                    let pw = libc::getpwuid(libc::getuid());
+                                    if !pw.is_null() {
+                                        let shell_cstr = std::ffi::CStr::from_ptr((*pw).pw_shell);
+                                        shell_cstr.to_str().ok().map(|s| s.to_string())
+                                    } else {
+                                        None
+                                    }
+                                }
+                            })
+                            .unwrap_or_else(|| "/bin/sh".to_string());
+                        log::info!("Selected shell: {} for command '{}'", shell, cmd_str);
+
+                        // Use login shell (-l) to load user's shell config (.zshrc/.bashrc)
+                        // This ensures PATH includes ~/.local/bin and other user-defined paths
+                        let mut cmd = Command::new(&shell);
+                        cmd.args(["-l", "-c", cmd_str]);
+
+                        // Set all inherited environment variables (may override shell's defaults)
+                        for (key, val) in fg_env_vars {
+                            cmd.env(key, val);
+                        }
+
+                        let cwd_display = if let Some(dir) = cwd {
+                            cmd.current_dir(&dir);
+                            log::info!("Running command '{}' in directory {:?}", cmd_str, dir);
+                            dir.display().to_string()
+                        } else {
+                            log::warn!(
+                                "Could not determine current working directory, running in default"
+                            );
+                            "default".to_string()
+                        };
+
+                        // For GUI programs, don't completely detach - keep inherited handles
+                        // This allows programs like zed to work properly
+                        // But redirect stdout/stderr to log file for debugging
+                        match std::fs::File::create(&log_file) {
+                            Ok(file) => {
+                                cmd.stdout(std::process::Stdio::from(file));
+                                // Use separate handle for stderr (append mode)
+                                if let Ok(stderr_file) = std::fs::OpenOptions::new()
+                                    .write(true).append(true).open(&log_file)
+                                {
+                                    cmd.stderr(std::process::Stdio::from(stderr_file));
+                                }
+                            }
+                            Err(err) => {
+                                log::error!("Failed to create log file: {}", err);
+                            }
+                        }
+
+                        let log_path_str = log_file.display().to_string();
+
+                        match cmd.spawn() {
+                            Ok(child) => {
+                                let pid = child.id();
+                                log::info!("Successfully spawned command '{}' with PID {}", cmd_str, pid);
+                                ToastNotification {
+                                    title: "Command started".to_string(),
+                                    message: format!(
+                                        "Running '{}' (PID {}) in '{}'\nLog: {}",
+                                        cmd_str, pid, cwd_display, log_path_str
+                                    ),
+                                    url: None,
+                                    timeout: Some(std::time::Duration::from_secs(3)),
+                                }.show();
+                            }
+                            Err(err) => {
+                                log::error!("Failed to spawn command '{}': {}", cmd_str, err);
+                                ToastNotification {
+                                    title: "Command failed".to_string(),
+                                    message: format!("Failed to run '{}': {}", cmd_str, err),
+                                    url: None,
+                                    timeout: Some(std::time::Duration::from_secs(5)),
+                                }.show();
+                            }
                         }
                     }
                     term_window.cancel_modal();

@@ -6744,6 +6744,7 @@ dependencies = [
  "openssl",
  "parking_lot",
  "portable-pty",
+ "procinfo",
  "promise",
  "rangeset",
  "ratelim",
