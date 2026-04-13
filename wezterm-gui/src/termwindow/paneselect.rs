@@ -10,6 +10,7 @@ use crate::TermWindow;
 use config::keyassignment::{KeyAssignment, PaneSelectArguments, PaneSelectMode};
 use config::Dimension;
 use mux::Mux;
+use mux::tab::PositionedPane;
 use std::cell::{Ref, RefCell};
 use wezterm_term::{KeyCode, KeyModifiers, MouseEvent};
 
@@ -54,6 +55,7 @@ impl PaneSelector {
         term_window: &mut TermWindow,
         alphabet: &str,
         show_pane_ids: bool,
+        mode: PaneSelectMode,
     ) -> anyhow::Result<(Vec<ComputedElement>, Vec<String>)> {
         let font = term_window
             .fonts
@@ -70,7 +72,19 @@ impl PaneSelector {
         let border = term_window.get_os_border();
         let top_pixel_y = top_bar_height + padding_top + border.top.get() as f32;
 
-        let panes = term_window.get_panes_to_render();
+        // For MoveToTab mode, we show all panes from all tabs in the window.
+        // The user can select a pane (potentially from another tab) to move
+        // to the currently active tab.
+        let panes: Vec<PositionedPane> = if mode == PaneSelectMode::MoveToTab {
+            // Get all panes in window and flatten to PositionedPane format
+            term_window
+                .get_all_panes_in_window()
+                .into_iter()
+                .map(|(_tab_idx, _tab, pos_pane)| pos_pane)
+                .collect()
+        } else {
+            term_window.get_panes_to_render()
+        };
         let labels =
             crate::overlay::quickselect::compute_labels_for_alphabet(alphabet, panes.len());
 
@@ -171,7 +185,16 @@ impl PaneSelector {
         let tab_id = tab.tab_id();
 
         if term_window.tab_state(tab_id).overlay.is_none() {
-            let panes = tab.iter_panes();
+            // For MoveToTab mode, we need all panes from all tabs in the window
+            let panes: Vec<PositionedPane> = if self.mode == PaneSelectMode::MoveToTab {
+                term_window
+                    .get_all_panes_in_window()
+                    .into_iter()
+                    .map(|(_tab_idx, _tab, pos_pane)| pos_pane)
+                    .collect()
+            } else {
+                tab.iter_panes()
+            };
 
             match self.mode {
                 PaneSelectMode::Activate => {
@@ -208,6 +231,21 @@ impl PaneSelector {
                                 log::error!("failed to move_pane_to_new_tab: {err:#}");
                             }
 
+                            mux.focus_pane_and_containing_tab(pane_id).ok();
+                        })
+                        .detach();
+                    }
+                }
+                PaneSelectMode::MoveToTab => {
+                    // Move the selected pane to the currently active tab
+                    if let Some(pos) = panes.iter().find(|p| p.index == pane_index) {
+                        let pane_id = pos.pane.pane_id();
+                        let target_tab_id = tab_id;
+                        promise::spawn::spawn(async move {
+                            if let Err(err) = mux.move_pane_to_tab(pane_id, target_tab_id).await {
+                                log::error!("failed to move_pane_to_tab: {err:#}");
+                            }
+                            // Focus the moved pane
                             mux.focus_pane_and_containing_tab(pane_id).ok();
                         })
                         .detach();
@@ -280,7 +318,7 @@ impl Modal for PaneSelector {
         term_window: &mut TermWindow,
     ) -> anyhow::Result<Ref<'_, [ComputedElement]>> {
         if self.element.borrow().is_none() {
-            let (element, labels) = Self::compute(term_window, &self.alphabet, self.show_pane_ids)?;
+            let (element, labels) = Self::compute(term_window, &self.alphabet, self.show_pane_ids, self.mode)?;
             self.element.borrow_mut().replace(element);
             *self.labels.borrow_mut() = labels;
         }

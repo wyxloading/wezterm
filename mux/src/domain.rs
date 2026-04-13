@@ -161,6 +161,18 @@ pub trait Domain: Downcast + Send + Sync {
         Ok(None)
     }
 
+    /// The mux will call this method on the domain of the pane that
+    /// is being moved to give the domain a chance to handle the movement.
+    /// If this method returns Ok(None), then the mux will handle the
+    /// movement itself by mutating its local Tabs and Windows.
+    async fn move_pane_to_tab(
+        &self,
+        _pane_id: PaneId,
+        _target_tab_id: TabId,
+    ) -> anyhow::Result<Option<Arc<Tab>>> {
+        Ok(None)
+    }
+
     /// Returns false if the `spawn` method will never succeed.
     /// There are some internal placeholder domains that are
     /// pre-created with local UI that we do not want to allow

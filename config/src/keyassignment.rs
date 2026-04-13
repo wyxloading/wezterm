@@ -340,6 +340,8 @@ pub enum PaneSelectMode {
     SwapWithActiveKeepFocus,
     MoveToNewTab,
     MoveToNewWindow,
+    /// Move the selected pane to the currently active tab
+    MoveToTab,
 }
 
 impl Default for PaneSelectMode {
@@ -565,6 +567,7 @@ pub enum KeyAssignment {
     ReloadConfiguration,
     MoveTabRelative(isize),
     MoveTab(usize),
+    MovePaneToTab(usize),
     ScrollByPage(NotNan<f64>),
     ScrollByLine(isize),
     ScrollByCurrentEventWheelDelta,

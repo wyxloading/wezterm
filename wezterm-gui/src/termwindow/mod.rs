@@ -1357,6 +1357,7 @@ impl TermWindow {
                     self.mux_pane_output_event(pane_id);
                 }
                 MuxNotification::WindowInvalidated(_) => {
+                    log::info!("WindowInvalidated received in GUI, calling invalidate()");
                     window.invalidate();
                     self.update_title_post_status();
                 }
@@ -1572,6 +1573,10 @@ impl TermWindow {
             MuxNotification::TabAddedToWindow { window_id, .. }
             | MuxNotification::WindowTitleChanged { window_id, .. }
             | MuxNotification::WindowInvalidated(window_id) => {
+                log::debug!(
+                    "WindowInvalidated/TabAddedToWindow/WindowTitleChanged: window_id={}, mux_window_id={}",
+                    window_id, mux_window_id
+                );
                 if window_id != mux_window_id {
                     return true;
                 }
@@ -2352,6 +2357,49 @@ impl TermWindow {
         Ok(())
     }
 
+    fn move_pane_to_tab(&mut self, tab_idx: usize) -> anyhow::Result<()> {
+        let mux = Mux::get();
+
+        // Get current pane
+        let pane = self
+            .get_active_pane_or_overlay()
+            .ok_or_else(|| anyhow!("no active pane"))?;
+        let pane_id = pane.pane_id();
+
+        // Get target tab by index
+        let window = mux
+            .get_window(self.mux_window_id)
+            .ok_or_else(|| anyhow!("no such window"))?;
+        let tabs: Vec<_> = window.iter().collect();
+        ensure!(tab_idx < tabs.len(), "tab index out of range");
+
+        let target_tab = tabs[tab_idx];
+        let target_tab_id = target_tab.tab_id();
+
+        // Don't allow moving to the same tab
+        let (_domain_id, _window_id, current_tab_id) = mux
+            .resolve_pane_id(pane_id)
+            .ok_or_else(|| anyhow!("cannot resolve pane"))?;
+        if current_tab_id == target_tab_id {
+            return Ok(()); // Already in this tab
+        }
+
+        // Drop the window reference before moving mux into async block
+        drop(window);
+
+        // Perform the move asynchronously
+        promise::spawn::spawn(async move {
+            if let Err(err) = mux.move_pane_to_tab(pane_id, target_tab_id).await {
+                log::error!("failed to move_pane_to_tab: {err:#}");
+            }
+            // Focus the moved pane
+            mux.focus_pane_and_containing_tab(pane_id).ok();
+        })
+        .detach();
+
+        Ok(())
+    }
+
     fn show_input_selector(&mut self, args: &config::keyassignment::InputSelector) {
         let mux = Mux::get();
         let tab = match mux.get_active_tab_for_window(self.mux_window_id) {
@@ -2846,6 +2894,7 @@ impl TermWindow {
             Nop | DisableDefaultAssignment => {}
             ReloadConfiguration => config::reload(),
             MoveTab(n) => self.move_tab(*n)?,
+            MovePaneToTab(n) => self.move_pane_to_tab(*n)?,
             MoveTabRelative(n) => self.move_tab_relative(*n)?,
             ScrollByPage(n) => self.scroll_by_page(**n, pane)?,
             ScrollByLine(n) => self.scroll_by_line(*n, pane)?,
@@ -3570,6 +3619,23 @@ impl TermWindow {
             .iter()
             .map(Self::pos_pane_to_pane_info)
             .collect()
+    }
+
+    fn get_all_panes_in_window(&self) -> Vec<(usize, Arc<Tab>, PositionedPane)> {
+        let mux = Mux::get();
+        let window = mux.get_window(self.mux_window_id);
+        
+        let mut result = Vec::new();
+        
+        if let Some(window) = window {
+            for (tab_idx, tab) in window.iter().enumerate() {
+                for pane in self.get_pos_panes_for_tab(&tab) {
+                    result.push((tab_idx, Arc::clone(&tab), pane));
+                }
+            }
+        }
+        
+        result
     }
 
     fn get_pos_panes_for_tab(&self, tab: &Arc<Tab>) -> Vec<PositionedPane> {

@@ -13,6 +13,7 @@ mod kill_pane;
 mod list;
 mod list_clients;
 mod move_pane_to_new_tab;
+mod move_pane_to_tab;
 mod proxy;
 mod rename_workspace;
 mod send_text;
@@ -93,6 +94,13 @@ enum CliSubCommand {
         about = "Move a pane into a new tab"
     )]
     MovePaneToNewTab(move_pane_to_new_tab::MovePaneToNewTab),
+
+    #[command(
+        name = "move-pane-to-tab",
+        rename_all = "kebab",
+        about = "Move a pane into an existing tab"
+    )]
+    MovePaneToTab(move_pane_to_tab::MovePaneToTab),
 
     #[command(
         name = "split-pane",
@@ -183,6 +191,7 @@ async fn run_cli_async(opts: &crate::Opt, cli: CliCommand) -> anyhow::Result<()>
         CliSubCommand::ListClients(cmd) => cmd.run(client).await,
         CliSubCommand::List(cmd) => cmd.run(client).await,
         CliSubCommand::MovePaneToNewTab(cmd) => cmd.run(client).await,
+        CliSubCommand::MovePaneToTab(cmd) => cmd.run(client).await,
         CliSubCommand::SplitPane(cmd) => cmd.run(client).await,
         CliSubCommand::SendText(cmd) => cmd.run(client).await,
         CliSubCommand::GetText(cmd) => cmd.run(client).await,

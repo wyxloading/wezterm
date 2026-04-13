@@ -404,6 +404,16 @@ impl UserData for MuxPane {
             },
         );
 
+        methods.add_async_method("move_to_tab", |_lua, this, target_tab_id: TabId| async move {
+            let mux = Mux::get();
+            let tab = mux
+                .move_pane_to_tab(this.0, target_tab_id)
+                .await
+                .map_err(|e| mlua::Error::external(format!("{:#?}", e)))?;
+
+            Ok(MuxTab(tab.tab_id()))
+        });
+
         methods.add_method("activate", move |_lua, this, ()| {
             let mux = Mux::get();
             let pane = this.resolve(&mux)?;

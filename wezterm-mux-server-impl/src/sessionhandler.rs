@@ -770,6 +770,14 @@ impl SessionHandler {
                 .detach();
             }
 
+            Pdu::MovePaneToTab(request) => {
+                let client_id = self.client_id.clone();
+                spawn_into_main_thread(async move {
+                    schedule_move_pane_to_tab(request, send_response, client_id);
+                })
+                .detach();
+            }
+
             Pdu::GetPaneRenderableDimensions(GetPaneRenderableDimensions { pane_id }) => {
                 spawn_into_main_thread(async move {
                     catch(
@@ -1047,6 +1055,7 @@ impl SessionHandler {
             | Pdu::TabResized { .. }
             | Pdu::GetImageCellResponse { .. }
             | Pdu::MovePaneToNewTabResponse { .. }
+            | Pdu::MovePaneToTabResponse { .. }
             | Pdu::TabAddedToWindow { .. }
             | Pdu::GetPaneRenderableDimensionsResponse { .. }
             | Pdu::ErrorResponse { .. } => {
@@ -1162,5 +1171,32 @@ async fn move_pane(
     Ok::<Pdu, anyhow::Error>(Pdu::MovePaneToNewTabResponse(MovePaneToNewTabResponse {
         tab_id: tab.tab_id(),
         window_id,
+    }))
+}
+
+fn schedule_move_pane_to_tab<SND>(
+    request: MovePaneToTab,
+    send_response: SND,
+    client_id: Option<Arc<ClientId>>,
+) where
+    SND: Fn(anyhow::Result<Pdu>) + 'static,
+{
+    promise::spawn::spawn(async move { send_response(move_pane_to_tab_impl(request, client_id).await) })
+        .detach();
+}
+
+async fn move_pane_to_tab_impl(
+    request: MovePaneToTab,
+    client_id: Option<Arc<ClientId>>,
+) -> anyhow::Result<Pdu> {
+    let mux = Mux::get();
+    let _identity = mux.with_identity(client_id);
+
+    let tab = mux
+        .move_pane_to_tab(request.pane_id, request.target_tab_id)
+        .await?;
+
+    Ok::<Pdu, anyhow::Error>(Pdu::MovePaneToTabResponse(MovePaneToTabResponse {
+        tab_id: tab.tab_id(),
     }))
 }

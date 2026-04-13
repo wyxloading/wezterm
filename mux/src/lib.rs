@@ -1,7 +1,7 @@
 use crate::client::{ClientId, ClientInfo};
 use crate::pane::{CachePolicy, Pane, PaneId};
 use crate::ssh_agent::AgentProxy;
-use crate::tab::{SplitRequest, Tab, TabId};
+use crate::tab::{SplitDirection, SplitRequest, SplitSize, Tab, TabId};
 use crate::window::{Window, WindowId};
 use anyhow::{anyhow, Context, Error};
 use config::keyassignment::SpawnTabDomain;
@@ -1311,6 +1311,119 @@ impl Mux {
         }
 
         Ok((tab, window_id))
+    }
+
+    /// Move a pane from its current tab to an existing target tab.
+    /// The pane will be inserted as a new split in the target tab.
+    pub async fn move_pane_to_tab(
+        &self,
+        pane_id: PaneId,
+        target_tab_id: TabId,
+    ) -> anyhow::Result<Arc<Tab>> {
+        log::info!("move_pane_to_tab: START - pane_id={}, target_tab_id={}", pane_id, target_tab_id);
+        
+        let (domain_id, _src_window, src_tab_id) = self
+            .resolve_pane_id(pane_id)
+            .ok_or_else(|| anyhow::anyhow!("pane {} not found", pane_id))?;
+
+        log::info!("move_pane_to_tab: pane {} is in src_tab_id={}", pane_id, src_tab_id);
+
+        // Don't allow moving to the same tab
+        if src_tab_id == target_tab_id {
+            anyhow::bail!("cannot move pane to the same tab it's already in");
+        }
+
+        let domain = self
+            .get_domain(domain_id)
+            .ok_or_else(|| anyhow::anyhow!("domain {domain_id} of pane {pane_id} not found"))?;
+
+        // Let domain handle it if it has custom logic (e.g., SSH domains)
+        if let Some(tab) = domain.move_pane_to_tab(pane_id, target_tab_id).await? {
+            log::info!("move_pane_to_tab: domain handled it, returning");
+            return Ok(tab);
+        }
+
+        let src_tab = self
+            .get_tab(src_tab_id)
+            .ok_or_else(|| anyhow!("source tab {} not found", src_tab_id))?;
+
+        let target_tab = self
+            .get_tab(target_tab_id)
+            .ok_or_else(|| anyhow!("target tab {} not found", target_tab_id))?;
+
+        // Check if target tab is zoomed - can't split while zoomed
+        if target_tab.get_zoomed_pane().is_some() {
+            anyhow::bail!("cannot move pane to a tab that is zoomed; unzoom first");
+        }
+
+        log::info!("move_pane_to_tab: removing pane {} from src_tab {}", pane_id, src_tab_id);
+
+        // Remove pane from source tab
+        let pane = src_tab
+            .remove_pane(pane_id)
+            .ok_or_else(|| anyhow::anyhow!("pane {} wasn't in its containing tab", pane_id))?;
+
+        log::info!(
+            "move_pane_to_tab: pane removed, src_tab now has {} panes",
+            src_tab.iter_panes().len()
+        );
+
+        // Note: We don't need target_size here because split_and_insert
+        // handles the sizing internally based on SplitRequest
+
+        // Create split request - insert as a new split at top level
+        let request = SplitRequest {
+            direction: SplitDirection::Horizontal,
+            target_is_second: true, // insert on the right
+            top_level: true,
+            size: SplitSize::Percent(50),
+        };
+
+        log::info!(
+            "move_pane_to_tab: inserting pane {} into target_tab {}",
+            pane_id,
+            target_tab_id
+        );
+
+        // Insert pane into target tab
+        target_tab
+            .split_and_insert(0, request, Arc::clone(&pane))
+            .map_err(|e| anyhow::anyhow!("failed to insert pane into target tab: {}", e))?;
+
+        log::info!(
+            "move_pane_to_tab: pane inserted, target_tab now has {} panes",
+            target_tab.iter_panes().len()
+        );
+
+        // Note: split_and_insert already resized the pane to the correct split size.
+        // We should NOT call pane.resize(target_size) here as that would override
+        // the correct split dimensions with the full tab size.
+
+        // Send TabResized notifications to trigger client resync.
+        // WindowInvalidated is not forwarded to clients by the mux server,
+        // but TabResized is handled and triggers a resync which updates the GUI.
+        self.notify(MuxNotification::TabResized(src_tab_id));
+        self.notify(MuxNotification::TabResized(target_tab_id));
+
+        // Invalidate both source and target windows to trigger UI refresh
+        // They might be the same window or different windows
+        if let Some(src_window_id) = self.window_containing_tab(src_tab_id) {
+            log::info!("move_pane_to_tab: sending WindowInvalidated for src_window_id={}", src_window_id);
+            self.notify(MuxNotification::WindowInvalidated(src_window_id));
+        }
+        if let Some(target_window_id) = self.window_containing_tab(target_tab_id) {
+            log::info!("move_pane_to_tab: sending WindowInvalidated for target_window_id={}", target_window_id);
+            self.notify(MuxNotification::WindowInvalidated(target_window_id));
+        }
+
+        // Remove source tab if it's now empty
+        if src_tab.is_dead() {
+            log::info!("move_pane_to_tab: src_tab is dead, removing it");
+            self.remove_tab(src_tab.tab_id());
+        }
+
+        log::info!("move_pane_to_tab: END - success");
+        Ok(target_tab)
     }
 
     pub async fn spawn_tab_or_window(

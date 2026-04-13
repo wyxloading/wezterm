@@ -1347,6 +1347,7 @@ impl Client {
         MovePaneToNewTab,
         MovePaneToNewTabResponse
     );
+    rpc!(move_pane_to_tab, MovePaneToTab, MovePaneToTabResponse);
     rpc!(write_to_pane, WriteToPane, UnitResponse);
     rpc!(send_paste, SendPaste, UnitResponse);
     rpc!(key_down, SendKeyDown, UnitResponse);

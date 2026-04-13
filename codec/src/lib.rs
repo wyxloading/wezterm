@@ -505,6 +505,8 @@ pdu! {
     GetPaneProcessInfo: 63,
     GetPaneProcessInfoResponse: 64,
     TabFocused: 65,
+    MovePaneToTab: 66,
+    MovePaneToTabResponse: 67,
 }
 
 impl Pdu {
@@ -676,6 +678,17 @@ pub struct MovePaneToNewTab {
 pub struct MovePaneToNewTabResponse {
     pub tab_id: TabId,
     pub window_id: WindowId,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Debug)]
+pub struct MovePaneToTab {
+    pub pane_id: PaneId,
+    pub target_tab_id: TabId,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Debug)]
+pub struct MovePaneToTabResponse {
+    pub tab_id: TabId,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Debug)]

@@ -901,6 +901,17 @@ pub fn derive_command_from_key_assignment(action: &KeyAssignment) -> Option<Comm
             menubar: &["Window"],
             icon: Some("cod_multiple_windows"),
         },
+        PaneSelect(PaneSelectArguments {
+            mode: PaneSelectMode::MoveToTab,
+            ..
+        }) => CommandDef {
+            brief: "Move a pane to the current tab".into(),
+            doc: "Activates the pane selection UI to select a pane from any tab to move to the current tab".into(),
+            keys: vec![], // FIXME: find a new assignment
+            args: &[ArgType::ActivePane],
+            menubar: &["Window"],
+            icon: Some("cod_multiple_windows"),
+        },
         DecreaseFontSize => CommandDef {
             brief: "Decrease font size".into(),
             doc: "Scales the font size smaller by 10%".into(),
@@ -1330,6 +1341,20 @@ pub fn derive_command_from_key_assignment(action: &KeyAssignment) -> Option<Comm
                 .into(),
                 keys: vec![],
                 args: &[ArgType::ActiveTab],
+                menubar: &[],
+                icon: None,
+            }
+        }
+        MovePaneToTab(n) => {
+            let n = *n;
+            CommandDef {
+                brief: format!("Move current pane to tab {n}").into(),
+                doc: format!(
+                    "Moves the currently focused pane to tab index {n}"
+                )
+                .into(),
+                keys: vec![],
+                args: &[ArgType::ActivePane],
                 menubar: &[],
                 icon: None,
             }
@@ -2095,6 +2120,11 @@ fn compute_default_actions() -> Vec<KeyAssignment> {
         PaneSelect(PaneSelectArguments {
             alphabet: String::new(),
             mode: PaneSelectMode::MoveToNewWindow,
+            show_pane_ids: false,
+        }),
+        PaneSelect(PaneSelectArguments {
+            alphabet: String::new(),
+            mode: PaneSelectMode::MoveToTab,
             show_pane_ids: false,
         }),
         RotatePanes(RotationDirection::Clockwise),
