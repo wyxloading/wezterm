@@ -2023,9 +2023,7 @@ impl TabInner {
             }
 
             let needs_resize = if request.top_level {
-                let num_leaves = self.pane.as_ref().unwrap().num_leaves();
-                eprintln!("[DEBUG split_pane] top_level=true, num_leaves={}, needs_resize={}", num_leaves, num_leaves > 1);
-                num_leaves > 1
+                self.pane.as_ref().unwrap().num_leaves() > 1
             } else {
                 false
             };
@@ -2044,7 +2042,6 @@ impl TabInner {
             let mut cursor = self.pane.take().unwrap().cursor();
 
             if request.top_level && !cursor.is_leaf() {
-                eprintln!("[DEBUG split_pane] Entering top_level branch, cursor.is_leaf()={}", cursor.is_leaf());
                 let result = if request.target_is_second {
                     cursor.split_node_and_insert_right(Arc::clone(&pane))
                 } else {
@@ -2072,7 +2069,6 @@ impl TabInner {
                 };
             }
 
-            eprintln!("[DEBUG split_pane] After top_level check, going to leaf {}", pane_index);
             match cursor.go_to_nth_leaf(pane_index) {
                 Ok(c) => cursor = c,
                 Err(c) => {
@@ -2082,7 +2078,6 @@ impl TabInner {
             };
 
             let existing_pane = Arc::clone(cursor.leaf_mut().unwrap());
-            eprintln!("[DEBUG split_pane] Got existing_pane, split_info.first={:?}, split_info.second={:?}", split_info.first, split_info.second);
 
             let (pane1, pane2) = if request.target_is_second {
                 (existing_pane, pane)

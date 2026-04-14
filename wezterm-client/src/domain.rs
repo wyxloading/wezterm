@@ -610,7 +610,19 @@ impl ClientDomain {
                     remote_panes_to_forget.remove(&entry.pane_id);
                     if let Some(pane_id) = inner.remote_to_local_pane_id(entry.pane_id) {
                         match mux.get_pane(pane_id) {
-                            Some(pane) => pane,
+                            Some(pane) => {
+                                // IMPORTANT: Update remote_tab_id when a pane is moved to a different tab.
+                                // When a pane is moved (e.g., via move_pane_to_tab), the remote_tab_id
+                                // changes but the local ClientPane object still has the old tab_id.
+                                // We need to update it so subsequent operations use the correct tab.
+                                // Note: We don't resize here because sync_with_pane_tree_no_resize
+                                // is called specifically to avoid auto-resize; the TermWindow
+                                // handles sizing based on its own dimensions.
+                                if let Some(client_pane) = pane.downcast_ref::<ClientPane>() {
+                                    client_pane.remote_tab_id.store(entry.tab_id, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                pane
+                            }
                             None => {
                                 // We likely decided that we hit EOF on the tab and
                                 // removed it from the mux.  Let's add it back, but
@@ -839,6 +851,57 @@ impl Domain for ClientDomain {
             .ok_or_else(|| anyhow!("local tab {local_tab_id} is invalid"))?;
 
         Ok(Some((tab, local_win_id)))
+    }
+
+    /// Forward the request to the remote; we need to translate the local ids
+    /// to those that match the remote for the request, resync the changed
+    /// structure, and then translate the results back to local
+    async fn move_pane_to_tab(
+        &self,
+        pane_id: PaneId,
+        target_tab_id: TabId,
+    ) -> anyhow::Result<Option<Arc<Tab>>> {
+        let inner = self
+            .inner()
+            .ok_or_else(|| anyhow!("domain is not attached"))?;
+
+        let mux = Mux::get();
+
+        // Get the local pane and verify it's a ClientPane
+        let local_pane = mux
+            .get_pane(pane_id)
+            .ok_or_else(|| anyhow!("pane_id {} is invalid", pane_id))?;
+        let pane = local_pane
+            .downcast_ref::<ClientPane>()
+            .ok_or_else(|| anyhow!("pane_id {} is not a ClientPane", pane_id))?;
+
+        // Convert local target_tab_id to remote target_tab_id
+        let remote_target_tab_id = self
+            .local_to_remote_tab_id(target_tab_id)
+            .ok_or_else(|| anyhow!("target_tab_id {} doesn't have remote mapping", target_tab_id))?;
+
+        // Call the remote RPC
+        let result = inner
+            .client
+            .move_pane_to_tab(codec::MovePaneToTab {
+                pane_id: pane.remote_pane_id,
+                target_tab_id: remote_target_tab_id,
+            })
+            .await?;
+
+        // Resync to update local pane tree structure
+        self.resync().await?;
+
+        // Get the local tab from the result
+        let local_tab_id = inner
+            .remote_to_local_tab_id(result.tab_id)
+            .ok_or_else(|| anyhow!("remote tab {} didn't resolve after resync", result.tab_id))?;
+
+        let tab = mux
+            .get_tab(local_tab_id)
+            .ok_or_else(|| anyhow!("local tab {} is invalid", local_tab_id))?;
+
+        Ok(Some(tab))
     }
 
     async fn spawn(

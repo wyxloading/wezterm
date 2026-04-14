@@ -8,6 +8,40 @@ use smol::prelude::*;
 use smol::Async;
 use wezterm_uds::UnixStream;
 
+/// Check if an error is a BrokenPipe, which indicates client disconnected.
+/// Returns true if it's safe to silently return Ok(()).
+fn is_broken_pipe(err: &anyhow::Error) -> bool {
+    if let Some(io_err) = err.root_cause().downcast_ref::<std::io::Error>() {
+        io_err.kind() == std::io::ErrorKind::BrokenPipe
+    } else {
+        false
+    }
+}
+
+/// Check if an io::Error is a BrokenPipe.
+fn is_io_broken_pipe(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::BrokenPipe
+}
+
+/// Helper macro to write a PDU to stream with BrokenPipe handling.
+/// Returns Ok(()) on BrokenPipe, otherwise propagates errors.
+macro_rules! write_pdu {
+    ($pdu:expr, $stream:expr) => {{
+        if let Err(err) = $pdu.encode_async(&mut $stream, 0).await {
+            if is_broken_pipe(&err) {
+                return Ok(());
+            }
+            return Err(err);
+        }
+        if let Err(err) = $stream.flush().await {
+            if is_io_broken_pipe(&err) {
+                return Ok(());
+            }
+            return Err(err).context("flushing PDU to client");
+        }
+    }};
+}
+
 #[cfg(unix)]
 pub trait AsRawDesc: std::os::unix::io::AsRawFd + std::os::fd::AsFd {}
 #[cfg(windows)]
@@ -113,10 +147,21 @@ where
             }
             Ok(Item::Notif(MuxNotification::PaneAdded(_pane_id))) => {}
             Ok(Item::Notif(MuxNotification::PaneRemoved(pane_id))) => {
-                Pdu::PaneRemoved(codec::PaneRemoved { pane_id })
+                if let Err(err) = Pdu::PaneRemoved(codec::PaneRemoved { pane_id })
                     .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                    .await
+                {
+                    if is_broken_pipe(&err) {
+                        return Ok(());
+                    }
+                    return Err(err).context("encoding PaneRemoved to client");
+                }
+                if let Err(err) = stream.flush().await {
+                    if err.kind() == std::io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(err).context("flushing PDU to client");
+                }
             }
             Ok(Item::Notif(MuxNotification::Alert { pane_id, alert })) => {
                 {
@@ -132,20 +177,20 @@ where
                 selection,
                 clipboard,
             })) => {
-                Pdu::SetClipboard(codec::SetClipboard {
-                    pane_id,
-                    clipboard,
-                    selection,
-                })
-                .encode_async(&mut stream, 0)
-                .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::SetClipboard(codec::SetClipboard {
+                        pane_id,
+                        clipboard,
+                        selection,
+                    }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::TabAddedToWindow { tab_id, window_id })) => {
-                Pdu::TabAddedToWindow(codec::TabAddedToWindow { tab_id, window_id })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::TabAddedToWindow(codec::TabAddedToWindow { tab_id, window_id }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::WindowRemoved(_window_id))) => {}
             Ok(Item::Notif(MuxNotification::WindowCreated(_window_id))) => {}
@@ -157,56 +202,53 @@ where
                         .map(|w| w.get_workspace().to_string())
                 };
                 if let Some(workspace) = workspace {
-                    Pdu::WindowWorkspaceChanged(codec::WindowWorkspaceChanged {
-                        window_id,
-                        workspace,
-                    })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                    stream.flush().await.context("flushing PDU to client")?;
+                    write_pdu!(
+                        Pdu::WindowWorkspaceChanged(codec::WindowWorkspaceChanged {
+                            window_id,
+                            workspace,
+                        }),
+                        stream
+                    );
                 }
             }
             Ok(Item::Notif(MuxNotification::PaneFocused { window_id, tab_id, pane_id })) => {
-                Pdu::PaneFocused(codec::PaneFocused { window_id, tab_id, pane_id })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::PaneFocused(codec::PaneFocused { window_id, tab_id, pane_id }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::TabFocused { window_id, tab_id, pane_id })) => {
-                Pdu::TabFocused(codec::TabFocused { window_id, tab_id, pane_id })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::TabFocused(codec::TabFocused { window_id, tab_id, pane_id }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::TabResized(tab_id))) => {
-                Pdu::TabResized(codec::TabResized { tab_id })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(Pdu::TabResized(codec::TabResized { tab_id }), stream);
             }
             Ok(Item::Notif(MuxNotification::TabTitleChanged { tab_id, title })) => {
-                Pdu::TabTitleChanged(codec::TabTitleChanged { tab_id, title })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::TabTitleChanged(codec::TabTitleChanged { tab_id, title }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::WindowTitleChanged { window_id, title })) => {
-                Pdu::WindowTitleChanged(codec::WindowTitleChanged { window_id, title })
-                    .encode_async(&mut stream, 0)
-                    .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::WindowTitleChanged(codec::WindowTitleChanged { window_id, title }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::WorkspaceRenamed {
                 old_workspace,
                 new_workspace,
             })) => {
-                Pdu::RenameWorkspace(codec::RenameWorkspace {
-                    old_workspace,
-                    new_workspace,
-                })
-                .encode_async(&mut stream, 0)
-                .await?;
-                stream.flush().await.context("flushing PDU to client")?;
+                write_pdu!(
+                    Pdu::RenameWorkspace(codec::RenameWorkspace {
+                        old_workspace,
+                        new_workspace,
+                    }),
+                    stream
+                );
             }
             Ok(Item::Notif(MuxNotification::ActiveWorkspaceChanged(_))) => {}
             Ok(Item::Notif(MuxNotification::Empty)) => {}

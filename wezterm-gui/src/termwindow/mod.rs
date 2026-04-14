@@ -1379,8 +1379,27 @@ impl TermWindow {
                     let _ = (window_id, tab_id);
                     self.emit_window_event("tab-focus-changed", Some(pane_id));
                 }
-                MuxNotification::TabResized(_) => {
+                MuxNotification::TabResized(tab_id) => {
                     // Also handled by wezterm-client
+                    // Pane structure may have changed (e.g., move_pane_to_tab), so invalidate UI.
+                    // Also resize the tab to match the window's current dimensions,
+                    // because the server's size may differ from our local window size.
+                    let mux = Mux::get();
+                    if let Some(tab) = mux.get_tab(tab_id) {
+                        // Only resize if we have valid terminal dimensions
+                        if self.terminal_size.pixel_width > 0
+                            && self.terminal_size.pixel_height > 0
+                            && self.terminal_size.dpi > 0
+                        {
+                            log::info!(
+                                "TabResized: resizing tab {} to terminal_size {:?}",
+                                tab_id,
+                                self.terminal_size
+                            );
+                            tab.resize(self.terminal_size);
+                        }
+                    }
+                    window.invalidate();
                     self.update_title_post_status();
                 }
                 MuxNotification::TabTitleChanged { .. } => {
